@@ -76,6 +76,7 @@ export interface Lead extends LeadInput {
   mergedFrom?: string[];
   importBatchId?: string;
   importedAt?: string;
+  skippedInFocus?: boolean;
   demo?: boolean;
 }
 export interface CallLog {
@@ -416,6 +417,7 @@ export function rankedLeads(
         (!l.nextStep || l.nextStep.kind === "call") &&
         sessionIncludesLead(data, l, session) &&
         (!session.requirePhone || !!l.phone.trim()) &&
+        !l.skippedInFocus &&
         !visited.has(l.id) &&
         !leadPhones(l).some((p) => visitedPhones.has(p)) &&
         !contactedToday(l, lastContact(l), now) &&

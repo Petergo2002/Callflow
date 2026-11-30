@@ -38,15 +38,15 @@ export function updateLead(data: Data, leadId: string, input: LeadInput) {
     ...data,
     followUps: closed
       ? data.followUps.map((f) =>
-          f.leadId === leadId && f.status === "pending"
-            ? {
-                ...f,
-                status: "completed" as const,
-                completedAt: changed.updatedAt,
-                resolution: "closed" as const,
-              }
-            : f,
-        )
+        f.leadId === leadId && f.status === "pending"
+          ? {
+            ...f,
+            status: "completed" as const,
+            completedAt: changed.updatedAt,
+            resolution: "closed" as const,
+          }
+          : f,
+      )
       : data.followUps,
     leads: data.leads.map((l) => (l.id === leadId ? changed : l)),
   };
@@ -208,34 +208,57 @@ export function nextLead(
   data: Data,
   sessionId: string,
   previous = false,
+  skip = true,
 ): Data {
+  const session = data.sessions.find((s) => s.id === sessionId);
+  if (!session) return data;
+  if (previous) {
+    const visited = [...session.visited];
+    const index = visited.findLastIndex((leadId) =>
+      data.leads.some(
+        (l) => l.id === leadId && sessionIncludesLead(data, l, session),
+      ),
+    );
+    if (index < 0) return data;
+    const [currentLeadId] = visited.splice(index, 1);
+    const leads = data.leads.map((l) =>
+      l.id === currentLeadId && l.skippedInFocus
+        ? {
+          ...l,
+          skippedInFocus: undefined,
+          updatedAt: new Date().toISOString(),
+        }
+        : l,
+    );
+    return {
+      ...data,
+      leads,
+      sessions: data.sessions.map((s) =>
+        s.id === sessionId ? { ...s, visited, currentLeadId } : s,
+      ),
+    };
+  }
+  const skippedId = skip ? session.currentLeadId : undefined;
+  const leads = skippedId
+    ? data.leads.map((l) =>
+      l.id === skippedId
+        ? { ...l, skippedInFocus: true, updatedAt: new Date().toISOString() }
+        : l,
+    )
+    : data.leads;
+  const nextData = leads === data.leads ? data : { ...data, leads };
+  const visited = [
+    ...new Set([
+      ...session.visited,
+      ...(session.currentLeadId ? [session.currentLeadId] : []),
+    ]),
+  ];
+  const currentLeadId = rankedLeads(nextData, { ...session, visited })[0]?.id;
   return {
-    ...data,
-    sessions: data.sessions.map((s) => {
-      if (s.id !== sessionId) return s;
-      if (previous) {
-        const visited = [...s.visited];
-        const index = visited.findLastIndex((id) =>
-          data.leads.some(
-            (l) => l.id === id && sessionIncludesLead(data, l, s),
-          ),
-        );
-        if (index < 0) return s;
-        const [currentLeadId] = visited.splice(index, 1);
-        return { ...s, visited, currentLeadId };
-      }
-      const visited = [
-        ...new Set([
-          ...s.visited,
-          ...(s.currentLeadId ? [s.currentLeadId] : []),
-        ]),
-      ];
-      return {
-        ...s,
-        visited,
-        currentLeadId: rankedLeads(data, { ...s, visited })[0]?.id,
-      };
-    }),
+    ...nextData,
+    sessions: data.sessions.map((s) =>
+      s.id === sessionId ? { ...s, visited, currentLeadId } : s,
+    ),
   };
 }
 export interface UndoCall {
@@ -255,6 +278,7 @@ export function logCall(
     eventId: string;
     followUpAt?: string;
     meetingAt?: string;
+    nextStep?: NextStep;
     notes?: string;
     direction?: "incoming" | "outgoing";
   },
@@ -273,11 +297,19 @@ export function logCall(
       !sessionIncludesLead(data, lead, session))
   )
     return { data };
+  const parsedStep = args.nextStep
+    ? nextStepSchema.parse(args.nextStep)
+    : undefined;
+  if (parsedStep && new Date(parsedStep.dueAt).getTime() <= Date.now())
+    throw new Error("Välj en tid i framtiden.");
+  const followUpAt =
+    args.followUpAt ||
+    (parsedStep?.kind === "call" ? parsedStep.dueAt : undefined);
   if (
-    (args.outcome === "Återkom senare" || args.followUpAt) &&
-    (!args.followUpAt ||
-      !Number.isFinite(new Date(args.followUpAt).getTime()) ||
-      new Date(args.followUpAt).getTime() <= Date.now())
+    (args.outcome === "Återkom senare" || followUpAt) &&
+    (!followUpAt ||
+      !Number.isFinite(new Date(followUpAt).getTime()) ||
+      new Date(followUpAt).getTime() <= Date.now())
   )
     throw new Error("Välj en tid i framtiden.");
   const now = new Date().toISOString();
@@ -301,33 +333,35 @@ export function logCall(
   const pending = data.followUps.filter(
     (f) => f.leadId === lead.id && f.status === "pending",
   );
+  const replacesFollowUps =
+    !!followUpAt ||
+    (!!parsedStep && parsedStep.kind !== "call") ||
+    args.outcome === "Inte intresserad" ||
+    args.outcome === "Kund";
   let followUps = data.followUps.map((f) =>
     due.some((d) => d.id === f.id) ||
-    ((args.followUpAt ||
-      args.outcome === "Inte intresserad" ||
-      args.outcome === "Kund") &&
-      pending.some((d) => d.id === f.id))
+      (replacesFollowUps && pending.some((d) => d.id === f.id))
       ? {
-          ...f,
-          status: "completed" as const,
-          completedAt: now,
-          resolution: due.some((d) => d.id === f.id)
-            ? ("done" as const)
-            : args.followUpAt
-              ? ("replaced" as const)
-              : ("closed" as const),
-        }
+        ...f,
+        status: "completed" as const,
+        completedAt: now,
+        resolution: due.some((d) => d.id === f.id)
+          ? ("done" as const)
+          : followUpAt || (parsedStep && parsedStep.kind !== "call")
+            ? ("replaced" as const)
+            : ("closed" as const),
+      }
       : f,
   );
-  if (args.followUpAt)
+  if (followUpAt)
     followUps = [
       ...followUps,
       {
         id: id(),
         leadId: lead.id,
-        dueAt: args.followUpAt,
+        dueAt: followUpAt,
         status: "pending",
-        notes: args.notes ?? lead.notes,
+        notes: parsedStep?.note || (args.notes ?? lead.notes),
         sourceCallId: call.id,
       },
     ];
@@ -375,32 +409,35 @@ export function logCall(
     leads: data.leads.map((l) =>
       l.id === lead.id
         ? {
-            ...l,
-            status: args.outcome,
-            lastContactedAt: now,
-            nextFollowUpAt,
-            updatedAt: now,
-            nextRetryAt: undefined,
-            nextStep: args.followUpAt
+          ...l,
+          status: args.outcome,
+          lastContactedAt: now,
+          nextFollowUpAt,
+          updatedAt: now,
+          nextRetryAt: undefined,
+          skippedInFocus: undefined,
+          nextStep: parsedStep
+            ? parsedStep
+            : followUpAt
               ? {
-                  kind: "call",
-                  dueAt: args.followUpAt,
-                  note: (args.notes ?? lead.notes).slice(0, 2000),
-                }
+                kind: "call",
+                dueAt: followUpAt,
+                note: (args.notes ?? lead.notes).slice(0, 2000),
+              }
               : ["Kund", "Inte intresserad"].includes(args.outcome) ||
-                  (l.nextStep &&
-                    (l.nextStep.kind === "call" ||
-                      (l.nextStep.kind === "wait" &&
-                        args.direction === "incoming")) &&
-                    new Date(l.nextStep.dueAt) <= new Date(now) &&
-                    args.outcome !== "Inget svar")
-                ? undefined
-                : l.nextStep,
-          }
+                (l.nextStep &&
+                (l.nextStep.kind === "call" ||
+                  (l.nextStep.kind === "wait" &&
+                    args.direction === "incoming")) &&
+                new Date(l.nextStep.dueAt) <= new Date(now) &&
+                args.outcome !== "Inget svar")
+              ? undefined
+              : l.nextStep,
+        }
         : l,
     ),
   };
-  if (args.outcome === "Inget svar" && !args.followUpAt) {
+  if (args.outcome === "Inget svar" && !followUpAt && !parsedStep) {
     const retry = suggestRetry(result, lead.id, new Date(now));
     result = {
       ...result,
@@ -409,7 +446,7 @@ export function logCall(
       ),
     };
   }
-  if (session) result = nextLead(result, session.id);
+  if (session) result = nextLead(result, session.id, false, false);
   return {
     data: result,
     undo: {
@@ -436,9 +473,9 @@ export function undoCall(data: Data, undo: UndoCall): Data {
     (currentLead.status !== undo.resultingLead.status ||
       currentLead.nextRetryAt !== undo.resultingLead.nextRetryAt ||
       JSON.stringify(currentLead.nextStep) !==
-        JSON.stringify(undo.resultingLead.nextStep) ||
+      JSON.stringify(undo.resultingLead.nextStep) ||
       JSON.stringify(data.followUps.filter((f) => f.leadId === call.leadId)) !==
-        JSON.stringify(undo.resultingFollowUps))
+      JSON.stringify(undo.resultingFollowUps))
   )
     throw new Error(
       "Nästa steg eller uppföljningarna har ändrats efter samtalet. Ångring stoppades för att bevara de senare ändringarna.",
@@ -465,13 +502,14 @@ export function undoCall(data: Data, undo: UndoCall): Data {
     leads: data.leads.map((l) =>
       l.id === call.leadId
         ? {
-            ...l,
-            status: undo.previousLead.status,
-            lastContactedAt: undo.previousLead.lastContactedAt,
-            nextFollowUpAt: undo.previousLead.nextFollowUpAt,
-            nextRetryAt: undo.previousLead.nextRetryAt,
-            nextStep: undo.previousLead.nextStep,
-          }
+          ...l,
+          status: undo.previousLead.status,
+          lastContactedAt: undo.previousLead.lastContactedAt,
+          nextFollowUpAt: undo.previousLead.nextFollowUpAt,
+          nextRetryAt: undo.previousLead.nextRetryAt,
+          nextStep: undo.previousLead.nextStep,
+          skippedInFocus: undo.previousLead.skippedInFocus,
+        }
         : l,
     ),
     followUps: data.followUps
@@ -488,14 +526,14 @@ export function undoCall(data: Data, undo: UndoCall): Data {
     sessions: data.sessions.map((s) =>
       s.id === undo.session?.id && s.status !== "ended"
         ? {
-            ...s,
-            currentLeadId: data.leads.some(
-              (l) => l.id === call.leadId && sessionIncludesLead(data, l, s),
-            )
-              ? call.leadId
-              : s.currentLeadId,
-            visited: s.visited.filter((v) => v !== call.leadId),
-          }
+          ...s,
+          currentLeadId: data.leads.some(
+            (l) => l.id === call.leadId && sessionIncludesLead(data, l, s),
+          )
+            ? call.leadId
+            : s.currentLeadId,
+          visited: s.visited.filter((v) => v !== call.leadId),
+        }
         : s,
     ),
   };
@@ -507,11 +545,11 @@ export function completeFollowUp(data: Data, followId: string): Data {
   const followUps = data.followUps.map((x) =>
     x.id === f.id
       ? {
-          ...x,
-          status: "completed" as const,
-          completedAt: now,
-          resolution: "done" as const,
-        }
+        ...x,
+        status: "completed" as const,
+        completedAt: now,
+        resolution: "done" as const,
+      }
       : x,
   );
   const next = followUps
@@ -523,29 +561,29 @@ export function completeFollowUp(data: Data, followId: string): Data {
     leads: data.leads.map((l) =>
       l.id === f.leadId
         ? {
-            ...l,
-            nextFollowUpAt: next,
-            nextStep:
-              l.nextStep?.kind === "call" && l.nextStep.dueAt === f.dueAt
-                ? next
-                  ? { ...l.nextStep, dueAt: next }
-                  : undefined
-                : l.nextStep,
-          }
+          ...l,
+          nextFollowUpAt: next,
+          nextStep:
+            l.nextStep?.kind === "call" && l.nextStep.dueAt === f.dueAt
+              ? next
+                ? { ...l.nextStep, dueAt: next }
+                : undefined
+              : l.nextStep,
+        }
         : l,
     ),
     xp: data.xp.some((e) => e.sourceEventId === f.id)
       ? data.xp
       : [
-          ...data.xp,
-          {
-            id: id(),
-            sourceEventId: f.id,
-            type: "followup",
-            points: 10,
-            createdAt: now,
-          },
-        ],
+        ...data.xp,
+        {
+          id: id(),
+          sourceEventId: f.id,
+          type: "followup",
+          points: 10,
+          createdAt: now,
+        },
+      ],
   };
 }
 export function reschedule(data: Data, followId: string, dueAt: string): Data {
@@ -565,16 +603,16 @@ export function reschedule(data: Data, followId: string, dueAt: string): Data {
     leads: data.leads.map((l) =>
       l.id === f.leadId
         ? {
-            ...l,
-            nextFollowUpAt: followUps
-              .filter((x) => x.leadId === l.id && x.status === "pending")
-              .sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0]?.dueAt,
-            nextRetryAt: undefined,
-            nextStep:
-              l.nextStep?.kind === "call"
-                ? { ...l.nextStep, dueAt }
-                : l.nextStep,
-          }
+          ...l,
+          nextFollowUpAt: followUps
+            .filter((x) => x.leadId === l.id && x.status === "pending")
+            .sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0]?.dueAt,
+          nextRetryAt: undefined,
+          nextStep:
+            l.nextStep?.kind === "call"
+              ? { ...l.nextStep, dueAt }
+              : l.nextStep,
+        }
         : l,
     ),
   };
@@ -599,11 +637,11 @@ export function scheduleFollowUp(
       ...data.followUps.map((f) =>
         f.leadId === leadId && f.status === "pending"
           ? {
-              ...f,
-              status: "completed" as const,
-              completedAt: now,
-              resolution: "replaced" as const,
-            }
+            ...f,
+            status: "completed" as const,
+            completedAt: now,
+            resolution: "replaced" as const,
+          }
           : f,
       ),
       { id: id(), leadId, dueAt, notes, status: "pending" },
@@ -611,12 +649,12 @@ export function scheduleFollowUp(
     leads: data.leads.map((l) =>
       l.id === leadId
         ? {
-            ...l,
-            nextFollowUpAt: dueAt,
-            nextRetryAt: undefined,
-            nextStep: { kind: "call", dueAt, note: notes.slice(0, 2000) },
-            updatedAt: now,
-          }
+          ...l,
+          nextFollowUpAt: dueAt,
+          nextRetryAt: undefined,
+          nextStep: { kind: "call", dueAt, note: notes.slice(0, 2000) },
+          updatedAt: now,
+        }
         : l,
     ),
   };
@@ -639,22 +677,22 @@ export function setNextStep(data: Data, leadId: string, input: NextStep): Data {
     leads: data.leads.map((l) =>
       l.id === leadId
         ? {
-            ...l,
-            nextStep: step,
-            nextRetryAt: undefined,
-            nextFollowUpAt: undefined,
-            updatedAt: now,
-          }
+          ...l,
+          nextStep: step,
+          nextRetryAt: undefined,
+          nextFollowUpAt: undefined,
+          updatedAt: now,
+        }
         : l,
     ),
     followUps: data.followUps.map((f) =>
       f.leadId === leadId && f.status === "pending"
         ? {
-            ...f,
-            status: "completed" as const,
-            completedAt: now,
-            resolution: "replaced" as const,
-          }
+          ...f,
+          status: "completed" as const,
+          completedAt: now,
+          resolution: "replaced" as const,
+        }
         : f,
     ),
   };

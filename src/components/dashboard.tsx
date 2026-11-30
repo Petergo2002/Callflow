@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Clock3,
   Flame,
-  Headphones,
   Phone,
   Sprout,
   Target,
@@ -170,7 +169,7 @@ export function Dashboard({
       title: "Intresserade leads",
       description: "Håll momentum i dina bästa samtal.",
       count: interested.length,
-      href: "/leads?status=Intresserad",
+      href: "/pipeline?stage=Intresserad",
     },
   ];
   return (
@@ -213,10 +212,12 @@ export function Dashboard({
               {active ? "Fortsätt ringpass" : "Starta ringpass"}
               <ArrowRight size={14} />
             </Button>
-            <span className="muted text-[10px] flex">
-              <Headphones size={13} />
-              Hitta ditt flow
-            </span>
+            <Button variant="secondary" asChild>
+              <Link href="/pipeline">
+                <TrendingUp size={14} />
+                Öppna pipeline
+              </Link>
+            </Button>
           </div>
         </div>
         <div className="hero-visual">

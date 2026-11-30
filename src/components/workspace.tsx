@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Clock3,
   Database,
+  Kanban,
   LayoutDashboard,
   Menu,
   Moon,
@@ -23,11 +24,13 @@ import {
 import { useStore } from "@/lib/store";
 import { Lead, dateKey, emptyData, metrics, formatDate } from "@/lib/model";
 import { exactPhoneMatch, searchLeads } from "@/lib/lead-search";
+import { pipelineSummary } from "@/lib/pipeline";
 import { changeSession, startSession } from "@/lib/engine";
 import { download } from "@/lib/import";
 import { Dashboard } from "./dashboard";
 import { Leads } from "./leads";
 import { Focus } from "./focus";
+import { Pipeline } from "./pipeline";
 import { FollowUps } from "./followups";
 import { Statistics } from "./statistics";
 import { Settings } from "./settings";
@@ -41,6 +44,7 @@ const navigation = [
   { id: "dashboard", label: "Översikt", icon: LayoutDashboard, url: "/" },
   { id: "leads", label: "Leads", icon: Users, url: "/leads" },
   { id: "focus", label: "Fokusläge", icon: Phone, url: "/focus" },
+  { id: "pipeline", label: "Pipeline", icon: Kanban, url: "/pipeline" },
   { id: "followups", label: "Uppföljningar", icon: Clock3, url: "/followups" },
   { id: "statistics", label: "Statistik", icon: BarChart3, url: "/statistics" },
 ];
@@ -174,6 +178,7 @@ function WorkspaceInner({ section }: { section: string }) {
   const dueCount = data.followUps.filter(
     (f) => f.status === "pending" && dateKey(f.dueAt) <= dateKey(),
   ).length;
+  const pipelineCount = pipelineSummary(data).activeCount;
   const active = data.sessions.find((s) => s.status !== "ended");
   const label =
     section === "settings"
@@ -248,6 +253,11 @@ function WorkspaceInner({ section }: { section: string }) {
                 >
                   <n.icon size={16} strokeWidth={1.6} />
                   {n.label}
+                  {n.id === "pipeline" &&
+                    pipelineCount > 0 &&
+                    section !== n.id && (
+                      <span className="nav-count">{pipelineCount}</span>
+                    )}
                   {n.id === "followups" && dueCount > 0 && section !== n.id && (
                     <span className="nav-count">{dueCount}</span>
                   )}
@@ -390,6 +400,9 @@ function WorkspaceInner({ section }: { section: string }) {
                   onImport={importLeads}
                   onCall={onCall}
                 />
+              )}{" "}
+              {section === "pipeline" && (
+                <Pipeline onOpen={open} onCall={onCall} />
               )}{" "}
               {section === "followups" && (
                 <FollowUps onOpen={open} onCall={onCall} />

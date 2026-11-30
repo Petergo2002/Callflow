@@ -33,12 +33,14 @@ import {
 import {
   CallingSession,
   Data,
+  NextStep,
   Status,
   dateKey,
   formatDate,
   fromStockholm,
   id,
   metrics,
+  nextStepLabels,
   rankedLeads,
   safeWebsite,
   sessionSeconds,
@@ -116,9 +118,11 @@ export function Focus({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [copyError, setCopyError] = useState<string>();
   const [panelFor, setPanelFor] = useState<{
-    type: "followup" | "meeting";
+    type: "followup" | "meeting" | "interested";
     leadId: string;
   }>();
+  const [stepKind, setStepKind] = useState<NextStep["kind"]>("offer");
+  const [stepNote, setStepNote] = useState("");
   const [time, setTime] = useState("");
   const [timeError, setTimeError] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -139,7 +143,7 @@ export function Focus({
   const active = data?.sessions.find((s) => s.status !== "ended");
   const lead = data?.leads.find((l) => l.id === active?.currentLeadId);
   const panel = panelFor?.leadId === lead?.id ? panelFor?.type : undefined;
-  function setPanel(type?: "followup" | "meeting") {
+  function setPanel(type?: "followup" | "meeting" | "interested") {
     setPanelFor(type && lead ? { type, leadId: lead.id } : undefined);
   }
   useEffect(() => {
@@ -193,7 +197,12 @@ export function Focus({
     });
     setEditingSelection(true);
   }
-  function register(outcome: Status, followUpAt?: string, meetingAt?: string) {
+  function register(
+    outcome: Status,
+    followUpAt?: string,
+    meetingAt?: string,
+    nextStep?: NextStep,
+  ) {
     if (
       !lead ||
       !active ||
@@ -217,6 +226,7 @@ export function Focus({
         eventId,
         followUpAt,
         meetingAt,
+        nextStep,
       });
       inverse = r.undo;
       retryAt = r.data.leads.find((l) => l.id === lead.id)?.nextRetryAt;
@@ -229,6 +239,13 @@ export function Focus({
       setUndo(inverse);
       if (outcome === "Möte bokat") {
         setLastFeedback({ message: `Möte bokat! +${earned} XP`, icon: "🎉" });
+      } else if (outcome === "Intresserad") {
+        setLastFeedback({
+          message: nextStep
+            ? `Intresserad · nästa steg sparat (+${earned} XP)`
+            : `Intresserad sparad i Pipeline (+${earned} XP)`,
+          icon: "🌱",
+        });
       } else if (outcome === "Kund") {
         setLastFeedback({
           message: `Kund registrerad! +${earned} XP`,
@@ -251,6 +268,7 @@ export function Focus({
       undoTimer.current = setTimeout(() => setUndo(undefined), 10000);
       setPanel(undefined);
       setTime("");
+      setStepNote("");
       if (
         [10, 25, 50, 100].includes(before + 1) ||
         before + 1 === data.settings.dailyCallTarget
@@ -276,6 +294,12 @@ export function Focus({
       setTimeError("");
     } else if (outcome === "Möte bokat") {
       setPanel("meeting");
+      setTime("");
+      setTimeError("");
+    } else if (outcome === "Intresserad") {
+      setPanel("interested");
+      setStepKind("offer");
+      setStepNote("");
       setTime("");
       setTimeError("");
     } else register(outcome);
@@ -370,6 +394,14 @@ export function Focus({
     const next = later
       ? new Date(Date.now() + 2 * 3600000).toISOString()
       : fromStockholm(shiftDate(dateKey(), days) + "T09:00");
+    if (panel === "interested") {
+      register("Intresserad", undefined, undefined, {
+        kind: stepKind,
+        dueAt: next,
+        note: stepNote.trim(),
+      });
+      return;
+    }
     register("Återkom senare", next);
   }
   function finish() {
@@ -399,6 +431,21 @@ export function Focus({
       }
       if (value && new Date(value).getTime() <= Date.now()) {
         setTimeError("Välj en tid i framtiden.");
+        return;
+      }
+      if (panel === "interested") {
+        register(
+          "Intresserad",
+          undefined,
+          undefined,
+          value
+            ? {
+                kind: stepKind,
+                dueAt: value,
+                note: stepNote.trim(),
+              }
+            : undefined,
+        );
         return;
       }
       register(
@@ -868,7 +915,9 @@ export function Focus({
                     <h3>
                       {panel === "followup"
                         ? "När ska du ringa tillbaka?"
-                        : "Boka ett möte"}
+                        : panel === "interested"
+                          ? "Intresserad — planera nästa steg (valfritt)"
+                          : "Boka ett möte"}
                     </h3>
                     <Button
                       variant="ghost"
@@ -879,7 +928,37 @@ export function Focus({
                       <X size={15} />
                     </Button>
                   </div>
-                  {panel === "followup" && (
+                  {panel === "interested" && (
+                    <div className="form-grid mt-3 mb-3">
+                      <label className="form-field">
+                        Vad är nästa steg?
+                        <select
+                          aria-label="Nästa steg för intresserad"
+                          value={stepKind}
+                          onChange={(e) =>
+                            setStepKind(e.target.value as NextStep["kind"])
+                          }
+                        >
+                          {Object.entries(nextStepLabels).map(([k, label]) => (
+                            <option key={k} value={k}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        Kort notering (valfri)
+                        <input
+                          className="input"
+                          maxLength={2000}
+                          value={stepNote}
+                          onChange={(e) => setStepNote(e.target.value)}
+                          placeholder="T.ex. skicka offert till Anna"
+                        />
+                      </label>
+                    </div>
+                  )}
+                  {(panel === "followup" || panel === "interested") && (
                     <div className="quick-dates">
                       <button
                         disabled={busy}
@@ -900,13 +979,21 @@ export function Focus({
                   )}
                   <div className="flex mt-4">
                     <label className="form-field flex-1">
-                      {panel === "meeting" ? "Mötestid (valfri)" : "Välj datum"}{" "}
+                      {panel === "meeting"
+                        ? "Mötestid (valfri)"
+                        : panel === "interested"
+                          ? "Datum för nästa steg (valfritt)"
+                          : "Välj datum"}{" "}
                       · svensk tid
                       <input
                         type="datetime-local"
-                        autoFocus
+                        autoFocus={panel !== "interested"}
                         aria-label={
-                          panel === "meeting" ? "Mötestid" : "Uppföljningstid"
+                          panel === "meeting"
+                            ? "Mötestid"
+                            : panel === "interested"
+                              ? "Tid för nästa steg"
+                              : "Uppföljningstid"
                         }
                         value={time}
                         min={stockholmInput(new Date().toISOString())}
@@ -924,7 +1011,7 @@ export function Focus({
                       className="self-end"
                       onClick={scheduled}
                     >
-                      {panel === "meeting" && !time
+                      {(panel === "meeting" || panel === "interested") && !time
                         ? "Registrera utan tid"
                         : "Spara & nästa"}
                     </Button>
@@ -1253,6 +1340,9 @@ function SessionSummary({
         {data.settings.dailyCallTarget} samtal. Fortsätt när det passar dig.
       </p>
       <div className="dialog-footer">
+        <Button variant="secondary" asChild>
+          <Link href="/pipeline">Öppna Pipeline</Link>
+        </Button>
         <Button variant="secondary" asChild>
           <Link href="/statistics">Se statistik</Link>
         </Button>

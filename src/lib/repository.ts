@@ -27,6 +27,7 @@ const dataSchema = z.object({
       mergedFrom: z.array(z.string()).optional(),
       importBatchId: z.string().optional(),
       importedAt: iso.optional(),
+      skippedInFocus: z.boolean().optional(),
       demo: z.boolean().optional(),
     }),
   ),

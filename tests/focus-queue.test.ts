@@ -196,3 +196,39 @@ it("refresh replaces a lead moved out of the group and legacy session backups st
   delete legacy.requirePhone;
   expect(validateData(d).sessions[0].id).toBe(legacy.id);
 });
+it("skips a lead permanently from calling sessions without hiding logged calls or blocking previous", () => {
+  let d = startSession(fixture(), "", ["Ej kontaktad", "Inget svar"], undefined, {
+    groupId: "maps",
+  });
+  const sid = d.sessions[0].id;
+  // Skip Kartbolag A
+  d = nextLead(d, sid);
+  expect(d.leads[0].skippedInFocus).toBe(true);
+  expect(d.sessions[0].currentLeadId).toBe(d.leads[1].id);
+  // Go back to Kartbolag A (undo accidental skip), then skip it again
+  d = nextLead(d, sid, true);
+  expect(d.sessions[0].currentLeadId).toBe(d.leads[0].id);
+  expect(d.leads[0].skippedInFocus).toBeUndefined();
+  d = nextLead(d, sid);
+  expect(d.leads[0].skippedInFocus).toBe(true);
+  // Log a call on Kartbolag B (should NOT mark it skipped)
+  d = logCall(d, {
+    leadId: d.leads[1].id,
+    sessionId: sid,
+    outcome: "Inget svar",
+    eventId: "call-b",
+  }).data;
+  expect(d.leads[1].skippedInFocus).toBeUndefined();
+  d = changeSession(d, sid, "ended");
+  // Next day: start a new calling session
+  vi.setSystemTime(new Date("2026-10-13T10:00:00Z"));
+  d = validateData(JSON.parse(JSON.stringify(d)));
+  d = startSession(d, "", ["Ej kontaktad", "Inget svar"], undefined, {
+    groupId: "maps",
+  });
+  const info = queueInfo(d, d.sessions[1]);
+  expect(info.ready.map((l) => l.id)).toEqual([d.leads[1].id]);
+  expect(d.sessions[1].currentLeadId).toBe(d.leads[1].id);
+  // Kartbolag A still exists in leads, just excluded from calling sessions
+  expect(d.leads.some((l) => l.id === d.leads[0].id)).toBe(true);
+});

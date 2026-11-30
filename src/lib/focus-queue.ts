@@ -51,7 +51,9 @@ export function queueInfo(
       session.includedStatuses.includes(l.status),
   );
   const visited = new Set(session.visited);
-  const unvisited = matching.filter((l) => !visited.has(l.id));
+  const unvisited = matching.filter(
+    (l) => !visited.has(l.id) && !l.skippedInFocus,
+  );
   const lastContact = contactMemory(data);
   const future = unvisited.filter(
     (l) =>
