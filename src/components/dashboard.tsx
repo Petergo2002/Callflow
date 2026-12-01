@@ -131,8 +131,10 @@ export function Dashboard({
   onOpen: (l: Lead) => void;
 }) {
   const today = dateKey(),
+    monthStart = today.slice(0, 7) + "-01",
     day = metrics(data, today, today),
-    week = metrics(data, weekStart(), today);
+    week = metrics(data, weekStart(), today),
+    month = metrics(data, monthStart, today);
   const due = data.followUps.filter((f) => f.status === "pending");
   const overdue = due.filter((f) => dateKey(f.dueAt) < today),
     todays = due.filter((f) => dateKey(f.dueAt) === today);
@@ -342,6 +344,15 @@ export function Dashboard({
               <span className="flex">
                 <span className="status-dot" />
                 Idag
+              </span>
+            </div>
+            <div className="week-summary mt-3 border-t-0 pt-0">
+              <span>Denna månad</span>
+              <span>
+                <strong>{month.attempts}</strong> samtal ·{" "}
+                <strong>{month.answered}</strong> svar (
+                {month.answerRate.toFixed(0)} %) ·{" "}
+                <strong>{month.meetings}</strong> möten
               </span>
             </div>
             <div className="week-summary mt-3 border-t-0 pt-0">
